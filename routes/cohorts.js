@@ -35,6 +35,28 @@ router.post('/cohorts', requireRole('admin'), async (req, res) => {
   }
 });
 
+// Edit an existing cohort's name/dates. Admin only. Does not change which
+// cohort is active — use PATCH /cohorts/:id/activate for that.
+router.patch('/cohorts/:id', requireRole('admin'), async (req, res) => {
+  const { name, nominationDeadline, interviewDate } = req.body || {};
+  if (!name || !nominationDeadline || !interviewDate) {
+    return res.status(400).json({ error: 'Name, nomination deadline, and interview date are all required.' });
+  }
+  try {
+    const { rowCount } = await pool.query(
+      'UPDATE cohorts SET name=$1, nomination_deadline=$2, interview_date=$3 WHERE id=$4',
+      [name, nominationDeadline, interviewDate, req.params.id]
+    );
+    if (rowCount === 0) return res.status(404).json({ error: 'Cohort not found.' });
+    res.json({ ok: true });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(400).json({ error: 'A cohort with that name already exists.' });
+    }
+    throw err;
+  }
+});
+
 // Make this cohort the active one (the one facilitators submit into and HR
 // sees by default), deactivating whichever cohort was active before. Admin
 // only, since this is the "switch over to the next intake" moment.

@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const ExcelJS = require('exceljs');
 const pool = require('../db');
 const { requireRole } = require('../auth');
 
@@ -17,9 +18,10 @@ async function resolveCohortId(req) {
   return r.rows.length ? r.rows[0].id : null;
 }
 
-// Defaults to the active cohort; pass ?cohortId=N for a past intake, or
-// ?cohortId=all to export everything regardless of cohort.
-router.get('/export/students.csv', requireRole('hr', 'admin'), async (req, res) => {
+const STUDENTS_HEADER = ['Institution', 'Full Name', 'Gender', 'National ID', 'Phone', 'Email', 'Year of Study',
+  'Course', 'Department', 'Area of Interest', 'Vernacular', 'Vernacular Language', 'Has CV', 'Status'];
+
+async function getStudentsRows(req) {
   const cohortId = await resolveCohortId(req);
   const { rows } = await pool.query(`
     SELECT i.name AS institution, s.full_name, s.gender, s.national_id, s.phone, s.email,
@@ -29,17 +31,17 @@ router.get('/export/students.csv', requireRole('hr', 'admin'), async (req, res) 
     ${cohortId ? 'WHERE i.cohort_id = $1' : ''}
     ORDER BY i.name ASC, s.full_name ASC
   `, cohortId ? [cohortId] : []);
-  const header = ['Institution','Full Name','Gender','National ID','Phone','Email','Year of Study',
-    'Course','Department','Area of Interest','Vernacular','Vernacular Language','Has CV','Interview Outcome'];
   const body = rows.map(r => [r.institution, r.full_name, r.gender, r.national_id, r.phone, r.email,
     r.year_of_study, r.course, r.department, r.area_of_interest, r.vernacular ? 'Yes' : 'No',
     r.vernacular_language, r.has_cv ? 'Yes' : 'No', r.interview_outcome]);
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', 'attachment; filename="master_nominations.csv"');
-  res.send(toCsv([header, ...body]));
-});
+  return body;
+}
 
-router.get('/export/institutions.csv', requireRole('hr', 'admin'), async (req, res) => {
+const INSTITUTIONS_HEADER = ['Institution', 'Officer Name', 'Officer Email', 'Officer Phone',
+  'Dean/HOD Name', 'Dean/HOD Title', 'Dean/HOD Phone', 'Dean/HOD Email', 'Interview Status',
+  'Submitted At', 'Students Nominated', 'Vernacular Nominated', 'Max 10 Compliant', 'Min 4 Vernacular Compliant'];
+
+async function getInstitutionsRows(req) {
   const cohortId = await resolveCohortId(req);
   const { rows } = await pool.query(`
     SELECT i.name, i.officer_name, i.officer_email, i.officer_phone,
@@ -54,19 +56,52 @@ router.get('/export/institutions.csv', requireRole('hr', 'admin'), async (req, r
              i.interview_status, i.submitted_at
     ORDER BY i.name ASC
   `, cohortId ? [cohortId] : []);
-  const header = ['Institution','Officer Name','Officer Email','Officer Phone',
-    'Dean/HOD Name','Dean/HOD Title','Dean/HOD Phone','Dean/HOD Email','Interview Status',
-    'Submitted At','Students Nominated','Vernacular Nominated','Max 10 Compliant','Min 4 Vernacular Compliant'];
-  const body = rows.map(r => {
+  return rows.map(r => {
     const vc = r.vernacular_count || 0;
     return [r.name, r.officer_name, r.officer_email, r.officer_phone,
       r.hod_name, r.hod_title, r.hod_phone, r.hod_email,
       r.interview_status, r.submitted_at, r.students_count, vc,
       r.students_count <= 10 ? 'Yes' : 'No', vc >= 4 ? 'Yes' : 'No'];
   });
+}
+
+async function sendXlsx(res, filename, sheetName, header, body) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet(sheetName);
+  sheet.addRow(header);
+  sheet.getRow(1).font = { bold: true };
+  body.forEach(row => sheet.addRow(row));
+  sheet.columns.forEach(col => { col.width = 18; });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  await workbook.xlsx.write(res);
+  res.end();
+}
+
+// Defaults to the active cohort; pass ?cohortId=N for a past intake, or
+// ?cohortId=all to export everything regardless of cohort.
+router.get('/export/students.csv', requireRole('hr', 'admin'), async (req, res) => {
+  const body = await getStudentsRows(req);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="master_nominations.csv"');
+  res.send(toCsv([STUDENTS_HEADER, ...body]));
+});
+
+router.get('/export/students.xlsx', requireRole('hr', 'admin'), async (req, res) => {
+  const body = await getStudentsRows(req);
+  await sendXlsx(res, 'master_nominations.xlsx', 'Students', STUDENTS_HEADER, body);
+});
+
+router.get('/export/institutions.csv', requireRole('hr', 'admin'), async (req, res) => {
+  const body = await getInstitutionsRows(req);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="institution_summary.csv"');
-  res.send(toCsv([header, ...body]));
+  res.send(toCsv([INSTITUTIONS_HEADER, ...body]));
+});
+
+router.get('/export/institutions.xlsx', requireRole('hr', 'admin'), async (req, res) => {
+  const body = await getInstitutionsRows(req);
+  await sendXlsx(res, 'institution_summary.xlsx', 'Institutions', INSTITUTIONS_HEADER, body);
 });
 
 module.exports = router;

@@ -78,8 +78,11 @@
       <div class="card">
         <h2>Institutions</h2>
         <div class="toolbar">
-          <span></span>
-          <button class="ghost" id="exportInstBtn">Export institution summary (CSV)</button>
+          <input type="text" id="instSearchBox" placeholder="Filter by institution or officer...">
+          <div style="display:flex;gap:8px">
+            <button class="ghost" id="exportInstBtn">Export (CSV)</button>
+            <button class="ghost" id="exportInstXlsxBtn">Export (Excel)</button>
+          </div>
         </div>
         <div class="tablewrap">
           <table id="instTable">
@@ -95,13 +98,37 @@
 
       <div class="card">
         <h2>Master Nominations</h2>
-        <div class="toolbar">
+        <div class="toolbar" style="flex-wrap:wrap;gap:10px">
           <input type="text" id="searchBox" placeholder="Filter by name, institution, department...">
-          <button class="ghost" id="exportMasterBtn">Export consolidated list (CSV)</button>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+            <select id="filterDept" style="width:auto"><option value="">All departments</option></select>
+            <select id="filterStatus" style="width:auto">
+              <option value="">All statuses</option>
+              <option>Applied</option><option>Shortlisted</option><option>Interviewed</option>
+              <option>Offered</option><option>Accepted</option><option>Declined</option><option>Placed</option>
+            </select>
+            <select id="filterVernacular" style="width:auto">
+              <option value="">Vernacular: any</option><option value="yes">Vernacular: Yes</option><option value="no">Vernacular: No</option>
+            </select>
+            <button class="ghost" id="exportMasterBtn">Export (CSV)</button>
+            <button class="ghost" id="exportMasterXlsxBtn">Export (Excel)</button>
+          </div>
+        </div>
+        <div id="bulkBar" class="account-box" style="display:none;margin-bottom:10px">
+          <div><b id="bulkCount">0</b> selected</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <select id="bulkStatus" style="width:auto">
+              <option value="">Set status to...</option>
+              <option>Applied</option><option>Shortlisted</option><option>Interviewed</option>
+              <option>Offered</option><option>Accepted</option><option>Declined</option><option>Placed</option>
+            </select>
+            <button id="bulkApplyBtn">Apply</button>
+          </div>
         </div>
         <div class="tablewrap">
           <table id="masterTable">
             <thead><tr>
+              <th><input type="checkbox" id="selectAllBox"></th>
               <th>#</th><th>Institution</th><th>Full Name</th><th>Gender</th><th>Course</th><th>Department</th>
               <th>Area of Interest</th><th>Vernacular</th><th>Vern. Language</th><th>CV</th><th>Status</th>
               <th>Interview</th><th>Offer Letter</th>
@@ -137,6 +164,7 @@
           <div class="field" style="max-width:170px"><label>Nomination Deadline</label><input type="date" id="newCohortDeadline"></div>
           <div class="field" style="max-width:170px"><label>Interview Date</label><input type="date" id="newCohortInterview"></div>
           <button id="addCohortBtn">Create cohort</button>
+          <button class="ghost" id="cancelCohortEditBtn" style="display:none">Cancel</button>
         </div>
         <div id="addCohortMsg" class="msg" style="display:none"></div>
         <div class="tablewrap" style="margin-top:14px">
@@ -254,10 +282,14 @@ function renderCohortsTable(cohorts) {
       <td>${fmtDate(c.nomination_deadline)}</td>
       <td>${fmtDate(c.interview_date)}</td>
       <td>${c.is_active ? '<span class="badge yes">Active</span>' : ''}</td>
-      <td>${c.is_active ? '' : `<button class="ghost small-btn" data-id="${c.id}">Activate</button>`}</td>
+      <td style="display:flex;gap:6px">
+        <button class="ghost small-btn" data-edit-id="${c.id}">Edit</button>
+        ${c.is_active ? '' : `<button class="ghost small-btn" data-activate-id="${c.id}">Activate</button>`}
+      </td>
     `;
-    const btn = tr.querySelector('button');
-    if (btn) btn.addEventListener('click', async () => {
+    tr.querySelector('[data-edit-id]').addEventListener('click', () => startEditCohort(c));
+    const actBtn = tr.querySelector('[data-activate-id]');
+    if (actBtn) actBtn.addEventListener('click', async () => {
       if (!confirm(`Make "${c.name}" the active cohort? Facilitators will start submitting into it immediately.`)) return;
       await api(`/cohorts/${c.id}/activate`, { method: 'PATCH' });
       await loadCohorts();
@@ -272,6 +304,31 @@ document.getElementById('cohortSelect').addEventListener('change', (e) => {
   loadAll();
 });
 
+// The Cohorts form doubles as both "create new" and "edit existing" — set
+// editingCohortId to switch it into edit mode.
+let editingCohortId = null;
+
+function startEditCohort(c) {
+  editingCohortId = c.id;
+  document.getElementById('newCohortName').value = c.name;
+  document.getElementById('newCohortDeadline').value = c.nomination_deadline.slice(0, 10);
+  document.getElementById('newCohortInterview').value = c.interview_date.slice(0, 10);
+  document.getElementById('addCohortBtn').textContent = 'Save changes';
+  document.getElementById('cancelCohortEditBtn').style.display = 'inline-block';
+  document.getElementById('addCohortMsg').style.display = 'none';
+}
+
+function resetCohortForm() {
+  editingCohortId = null;
+  document.getElementById('newCohortName').value = '';
+  document.getElementById('newCohortDeadline').value = '';
+  document.getElementById('newCohortInterview').value = '';
+  document.getElementById('addCohortBtn').textContent = 'Create cohort';
+  document.getElementById('cancelCohortEditBtn').style.display = 'none';
+}
+
+document.getElementById('cancelCohortEditBtn').addEventListener('click', resetCohortForm);
+
 document.getElementById('addCohortBtn').addEventListener('click', async () => {
   const msg = document.getElementById('addCohortMsg');
   msg.style.display = 'none';
@@ -279,14 +336,20 @@ document.getElementById('addCohortBtn').addEventListener('click', async () => {
   const nominationDeadline = document.getElementById('newCohortDeadline').value;
   const interviewDate = document.getElementById('newCohortInterview').value;
   try {
-    await api('/cohorts', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, nominationDeadline, interviewDate }),
-    });
-    document.getElementById('newCohortName').value = '';
-    document.getElementById('newCohortDeadline').value = '';
-    document.getElementById('newCohortInterview').value = '';
+    if (editingCohortId) {
+      await api(`/cohorts/${editingCohortId}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, nominationDeadline, interviewDate }),
+      });
+    } else {
+      await api('/cohorts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, nominationDeadline, interviewDate }),
+      });
+    }
+    resetCohortForm();
     await loadCohorts();
+    await loadAll();
   } catch (e) {
     msg.textContent = e.message;
     msg.className = 'msg err';
@@ -309,10 +372,21 @@ async function loadAll() {
   renderKpis(dash);
   renderGender(dash);
   renderDept(dash);
+  window._insts = insts;
   renderInstitutions(insts);
   window._students = students;
+  populateDeptFilter();
   renderMaster(students);
   if (AUTH.role === 'admin') await loadUsers();
+}
+
+function populateDeptFilter() {
+  const sel = document.getElementById('filterDept');
+  if (sel.options.length > 1) return; // already populated once
+  DEPT_ORDER.forEach(d => {
+    const o = document.createElement('option'); o.value = d; o.textContent = d;
+    sel.appendChild(o);
+  });
 }
 
 function renderKpis(d) {
@@ -347,12 +421,14 @@ function renderDept(d) {
   document.getElementById('deptBars').innerHTML = d.studentsCount ? html : '<div class="empty">No data yet.</div>';
 }
 
-function renderInstitutions(insts) {
+function renderInstitutions(insts, filter) {
+  const term = (filter !== undefined ? filter : (document.getElementById('instSearchBox').value || '')).toLowerCase();
+  const filteredInsts = insts.filter(r => !term || [r.name, r.officer_name].join(' ').toLowerCase().includes(term));
   const body = document.querySelector('#instTable tbody');
   body.innerHTML = '';
-  document.getElementById('instEmpty').style.display = insts.length ? 'none' : 'block';
-  document.getElementById('instTable').style.display = insts.length ? 'table' : 'none';
-  insts.forEach(r => {
+  document.getElementById('instEmpty').style.display = filteredInsts.length ? 'none' : 'block';
+  document.getElementById('instTable').style.display = filteredInsts.length ? 'table' : 'none';
+  filteredInsts.forEach(r => {
     const maxOk = r.students_count <= 10;
     const vernOk = r.vernacular_count >= 4;
     const hodLine1 = [r.hod_name, r.hod_title].filter(Boolean).join(' — ');
@@ -394,9 +470,40 @@ function renderInstitutions(insts) {
   });
 }
 
-function renderMaster(students, filter) {
-  const term = (filter !== undefined ? filter : (document.getElementById('searchBox').value || '')).toLowerCase();
-  const filtered = students.filter(s => !term || [s.institution_name, s.full_name, s.department, s.area_of_interest, s.gender, s.course].join(' ').toLowerCase().includes(term));
+// Bulk-selection state for the Master Nominations table. Cleared whenever the
+// visible (filtered) list changes, since a selected row that scrolls out of
+// the current filter shouldn't silently stay selected.
+let selectedStudentIds = new Set();
+
+function updateBulkBar() {
+  const bar = document.getElementById('bulkBar');
+  const count = selectedStudentIds.size;
+  document.getElementById('bulkCount').textContent = count;
+  bar.style.display = count ? 'flex' : 'none';
+}
+
+function currentMasterFilters() {
+  return {
+    term: (document.getElementById('searchBox').value || '').toLowerCase(),
+    dept: document.getElementById('filterDept').value,
+    status: document.getElementById('filterStatus').value,
+    vernacular: document.getElementById('filterVernacular').value,
+  };
+}
+
+function renderMaster(students, filterOverride) {
+  const f = filterOverride !== undefined ? filterOverride : currentMasterFilters();
+  const filtered = students.filter(s => {
+    if (f.term && ![s.institution_name, s.full_name, s.department, s.area_of_interest, s.gender, s.course].join(' ').toLowerCase().includes(f.term)) return false;
+    if (f.dept && s.department !== f.dept) return false;
+    if (f.status && s.interview_outcome !== f.status) return false;
+    if (f.vernacular === 'yes' && !s.vernacular) return false;
+    if (f.vernacular === 'no' && s.vernacular) return false;
+    return true;
+  });
+  // Drop any selected IDs that are no longer visible under the current filter.
+  const visibleIds = new Set(filtered.map(s => s.id));
+  selectedStudentIds.forEach(id => { if (!visibleIds.has(id)) selectedStudentIds.delete(id); });
   const body = document.querySelector('#masterTable tbody');
   body.innerHTML = '';
   document.getElementById('masterEmpty').style.display = filtered.length ? 'none' : 'block';
@@ -410,13 +517,19 @@ function renderMaster(students, filter) {
     const offerLink = s.offer_sent_at
       ? `<a href="/api/students/${s.id}/offer-letter?token=${encodeURIComponent(AUTH.token)}" target="_blank">Download</a> <span style="color:var(--muted);font-size:12.5px">(sent ${fmtDate(s.offer_sent_at)})</span>`
       : `<a href="/api/students/${s.id}/offer-letter?token=${encodeURIComponent(AUTH.token)}" target="_blank">Generate</a>`;
-    tr.innerHTML = `<td>${i+1}</td><td>${s.institution_name}</td><td>${s.full_name}</td><td>${s.gender||''}</td>
+    tr.innerHTML = `<td><input type="checkbox" data-select-id="${s.id}" ${selectedStudentIds.has(s.id) ? 'checked' : ''}></td>
+      <td>${i+1}</td><td>${s.institution_name}</td><td>${s.full_name}</td><td>${s.gender||''}</td>
       <td>${s.course||''}</td><td>${s.department||''}</td><td>${s.area_of_interest||''}</td>
       <td><span class="badge ${String(s.vernacular)==='true'?'yes':'no'}">${s.vernacular?'Yes':'No'}</span></td>
       <td>${s.vernacular_language||''}</td>
       <td>${cv}</td><td></td>
       <td>${interviewSummary}<br><button class="ghost small-btn" data-schedule-id="${s.id}">Schedule</button></td>
       <td>${offerLink}</td>`;
+    tr.querySelector('[data-select-id]').addEventListener('change', (e) => {
+      if (e.target.checked) selectedStudentIds.add(s.id); else selectedStudentIds.delete(s.id);
+      document.getElementById('selectAllBox').checked = filtered.length > 0 && filtered.every(x => selectedStudentIds.has(x.id));
+      updateBulkBar();
+    });
     const sel = document.createElement('select');
     ['Applied','Shortlisted','Interviewed','Offered','Accepted','Declined','Placed'].forEach(opt => {
       const o = document.createElement('option'); o.value = opt; o.textContent = opt;
@@ -427,10 +540,12 @@ function renderMaster(students, filter) {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ interviewOutcome: sel.value }),
     }));
-    tr.children[10].appendChild(sel);
+    tr.children[11].appendChild(sel);
     tr.querySelector('[data-schedule-id]').addEventListener('click', () => openScheduleModal(s));
     body.appendChild(tr);
   });
+  document.getElementById('selectAllBox').checked = filtered.length > 0 && filtered.every(s => selectedStudentIds.has(s.id));
+  updateBulkBar();
 }
 
 // ---- Interview scheduling modal ----
@@ -564,13 +679,53 @@ document.querySelectorAll('#tabs button').forEach(btn => {
 });
 
 document.getElementById('searchBox').addEventListener('input', () => renderMaster(window._students || []));
+document.getElementById('filterDept').addEventListener('change', () => renderMaster(window._students || []));
+document.getElementById('filterStatus').addEventListener('change', () => renderMaster(window._students || []));
+document.getElementById('filterVernacular').addEventListener('change', () => renderMaster(window._students || []));
+document.getElementById('instSearchBox').addEventListener('input', () => renderInstitutions(window._insts || []));
+
+document.getElementById('selectAllBox').addEventListener('change', (e) => {
+  const rows = document.querySelectorAll('#masterTable tbody [data-select-id]');
+  rows.forEach(box => {
+    const id = Number(box.dataset.selectId);
+    box.checked = e.target.checked;
+    if (e.target.checked) selectedStudentIds.add(id); else selectedStudentIds.delete(id);
+  });
+  updateBulkBar();
+});
+
+document.getElementById('bulkApplyBtn').addEventListener('click', async () => {
+  const status = document.getElementById('bulkStatus').value;
+  if (!status) return;
+  if (!selectedStudentIds.size) return;
+  if (!confirm(`Set status to "${status}" for ${selectedStudentIds.size} student(s)? This may send status emails.`)) return;
+  const ids = Array.from(selectedStudentIds);
+  for (const id of ids) {
+    await api(`/students/${id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ interviewOutcome: status }),
+    });
+  }
+  selectedStudentIds.clear();
+  document.getElementById('bulkStatus').value = '';
+  await loadAll();
+});
+
 document.getElementById('exportMasterBtn').addEventListener('click', () => {
   const cohortParam = selectedCohortId ? `&cohortId=${encodeURIComponent(selectedCohortId)}` : '';
   window.open(`/api/export/students.csv?token=${encodeURIComponent(AUTH.token)}${cohortParam}`, '_blank');
 });
+document.getElementById('exportMasterXlsxBtn').addEventListener('click', () => {
+  const cohortParam = selectedCohortId ? `&cohortId=${encodeURIComponent(selectedCohortId)}` : '';
+  window.open(`/api/export/students.xlsx?token=${encodeURIComponent(AUTH.token)}${cohortParam}`, '_blank');
+});
 document.getElementById('exportInstBtn').addEventListener('click', () => {
   const cohortParam = selectedCohortId ? `&cohortId=${encodeURIComponent(selectedCohortId)}` : '';
   window.open(`/api/export/institutions.csv?token=${encodeURIComponent(AUTH.token)}${cohortParam}`, '_blank');
+});
+document.getElementById('exportInstXlsxBtn').addEventListener('click', () => {
+  const cohortParam = selectedCohortId ? `&cohortId=${encodeURIComponent(selectedCohortId)}` : '';
+  window.open(`/api/export/institutions.xlsx?token=${encodeURIComponent(AUTH.token)}${cohortParam}`, '_blank');
 });
 
 // ---- Auth ----
