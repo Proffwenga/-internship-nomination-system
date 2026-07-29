@@ -7,14 +7,29 @@ const app = express();
 // Behind Nginx + Cloudflare — trust the proxy chain so req.protocol reflects the real client request
 app.set('trust proxy', true);
 
-const CANONICAL_HOST = 'internships.royalmedia.co.ke';
+// Canonical-host/HTTPS enforcement only applies in production. Staging is meant to be reachable
+// through several different addresses at once (bare IP on 80, 443, and 3001), so it skips this
+// entirely rather than bouncing between them.
+const IS_STAGING = process.env.APP_ENV === 'staging';
+let CANONICAL_HOST = null;
+let REQUIRE_HTTPS = false;
+if (!IS_STAGING) {
+  try {
+    const appUrl = new URL(process.env.APP_URL || '');
+    CANONICAL_HOST = appUrl.host; // includes the port when one is set, e.g. "internships.royalmedia.co.ke"
+    REQUIRE_HTTPS = appUrl.protocol === 'https:';
+  } catch (e) {
+    // APP_URL missing or invalid — skip host/protocol enforcement rather than break the app.
+  }
+}
 
-// The app is only "live" at https://internships.royalmedia.co.ke. Anything that arrives via
-// the bare server IP, any other hostname, or plain HTTP gets redirected here.
 app.use((req, res, next) => {
-  const host = (req.headers.host || '').split(':')[0];
-  if (host !== CANONICAL_HOST || req.protocol !== 'https') {
-    return res.redirect(301, `https://${CANONICAL_HOST}${req.originalUrl}`);
+  if (!CANONICAL_HOST) return next();
+  const wrongHost = req.headers.host !== CANONICAL_HOST;
+  const wrongProto = REQUIRE_HTTPS && req.protocol !== 'https';
+  if (wrongHost || wrongProto) {
+    const proto = REQUIRE_HTTPS ? 'https' : req.protocol;
+    return res.redirect(301, `${proto}://${CANONICAL_HOST}${req.originalUrl}`);
   }
   next();
 });
@@ -25,6 +40,7 @@ app.use(express.urlencoded({ extended: true }));
 app.use('/api', require('./routes/auth'));
 app.use('/api', require('./routes/admin'));
 app.use('/api', require('./routes/meta'));
+app.use('/api', require('./routes/cohorts'));
 app.use('/api', require('./routes/nominations'));
 app.use('/api', require('./routes/students'));
 app.use('/api', require('./routes/dashboard'));

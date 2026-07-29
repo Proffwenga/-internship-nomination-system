@@ -51,6 +51,13 @@
     </div>
 
     <div id="dashboardTab">
+      <div class="toolbar" style="margin-bottom:14px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <label style="margin:0;font-size:14.5px">Cohort:</label>
+          <select id="cohortSelect" style="width:auto"></select>
+        </div>
+        <span></span>
+      </div>
       <div class="datebar" id="dateBar"></div>
 
       <div class="card">
@@ -107,6 +114,24 @@
 
     <div id="adminTab" style="display:none">
       <div class="card">
+        <h2>Cohorts</h2>
+        <p style="font-size:14.5px;color:var(--muted)">Exactly one cohort is active at a time — that's the one facilitators submit into and the one the dashboard shows by default. Create the next intake here, then activate it once you're ready to open nominations for it.</p>
+        <div class="inline-form">
+          <div class="field"><label>Name</label><input type="text" id="newCohortName" placeholder="e.g. January–April 2027"></div>
+          <div class="field" style="max-width:170px"><label>Nomination Deadline</label><input type="date" id="newCohortDeadline"></div>
+          <div class="field" style="max-width:170px"><label>Interview Date</label><input type="date" id="newCohortInterview"></div>
+          <button id="addCohortBtn">Create cohort</button>
+        </div>
+        <div id="addCohortMsg" class="msg" style="display:none"></div>
+        <div class="tablewrap" style="margin-top:14px">
+          <table id="cohortsTable">
+            <thead><tr><th>Name</th><th>Nomination Deadline</th><th>Interview Date</th><th>Status</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
         <h2>Add HR or Admin Account</h2>
         <p style="font-size:14.5px;color:var(--muted)">Placement officers register themselves from the nomination page. Use this form only for HR and Admin colleagues. They'll receive an email with a link to set their own password.</p>
         <div class="inline-form">
@@ -156,24 +181,115 @@ function fmtDate(iso) {
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-async function renderDateBar(meta) {
+async function renderDateBar(dash) {
+  if (!dash.deadline || !dash.interviewDate) {
+    document.getElementById('dateBar').innerHTML =
+      `<div><b>${dash.cohortName || 'All cohorts'}</b> — viewing combined data across cohorts, so no single deadline applies.</div>`;
+    return;
+  }
   const now = new Date();
-  const deadline = new Date(meta.deadline + 'T23:59:59');
+  const deadline = new Date(dash.deadline + 'T23:59:59');
   const daysLeft = Math.ceil((deadline - now) / 86400000);
   let cls = 'ok';
   if (daysLeft < 0) cls = 'late'; else if (daysLeft <= 5) cls = 'warn';
   const label = daysLeft < 0 ? `${Math.abs(daysLeft)} day(s) past deadline` : `${daysLeft} day(s) remaining`;
   document.getElementById('dateBar').innerHTML =
-    `<div><b>Nomination deadline:</b> ${fmtDate(meta.deadline)}</div>
+    `<div><b>Nomination deadline:</b> ${fmtDate(dash.deadline)}</div>
      <div class="days ${cls}"><b>${label}</b></div>
-     <div><b>Interview date:</b> ${fmtDate(meta.interviewDate)}</div>`;
+     <div><b>Interview date:</b> ${fmtDate(dash.interviewDate)}</div>`;
 }
 
+// '' = active cohort (default), 'all' = every cohort, or a specific cohort id
+let selectedCohortId = '';
+
+function cohortQuery() {
+  return selectedCohortId ? `?cohortId=${encodeURIComponent(selectedCohortId)}` : '';
+}
+
+async function loadCohorts() {
+  const cohorts = await api('/cohorts');
+  const sel = document.getElementById('cohortSelect');
+  const prev = sel.value;
+  sel.innerHTML = '';
+  const activeOpt = document.createElement('option');
+  activeOpt.value = ''; activeOpt.textContent = 'Active cohort';
+  sel.appendChild(activeOpt);
+  cohorts.forEach(c => {
+    const o = document.createElement('option');
+    o.value = c.id; o.textContent = c.name + (c.is_active ? ' (active)' : '');
+    sel.appendChild(o);
+  });
+  const allOpt = document.createElement('option');
+  allOpt.value = 'all'; allOpt.textContent = 'All cohorts';
+  sel.appendChild(allOpt);
+  sel.value = prev || '';
+
+  if (AUTH.role === 'admin') renderCohortsTable(cohorts);
+  return cohorts;
+}
+
+function renderCohortsTable(cohorts) {
+  const body = document.querySelector('#cohortsTable tbody');
+  body.innerHTML = '';
+  cohorts.forEach(c => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${c.name}</td>
+      <td>${fmtDate(c.nomination_deadline)}</td>
+      <td>${fmtDate(c.interview_date)}</td>
+      <td>${c.is_active ? '<span class="badge yes">Active</span>' : ''}</td>
+      <td>${c.is_active ? '' : `<button class="ghost small-btn" data-id="${c.id}">Activate</button>`}</td>
+    `;
+    const btn = tr.querySelector('button');
+    if (btn) btn.addEventListener('click', async () => {
+      if (!confirm(`Make "${c.name}" the active cohort? Facilitators will start submitting into it immediately.`)) return;
+      await api(`/cohorts/${c.id}/activate`, { method: 'PATCH' });
+      await loadCohorts();
+      await loadAll();
+    });
+    body.appendChild(tr);
+  });
+}
+
+document.getElementById('cohortSelect').addEventListener('change', (e) => {
+  selectedCohortId = e.target.value;
+  loadAll();
+});
+
+document.getElementById('addCohortBtn').addEventListener('click', async () => {
+  const msg = document.getElementById('addCohortMsg');
+  msg.style.display = 'none';
+  const name = document.getElementById('newCohortName').value.trim();
+  const nominationDeadline = document.getElementById('newCohortDeadline').value;
+  const interviewDate = document.getElementById('newCohortInterview').value;
+  try {
+    await api('/cohorts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, nominationDeadline, interviewDate }),
+    });
+    document.getElementById('newCohortName').value = '';
+    document.getElementById('newCohortDeadline').value = '';
+    document.getElementById('newCohortInterview').value = '';
+    await loadCohorts();
+  } catch (e) {
+    msg.textContent = e.message;
+    msg.className = 'msg err';
+    msg.style.display = 'block';
+  }
+});
+
 async function loadAll() {
+  const q = cohortQuery();
   const [meta, dash, insts, students] = await Promise.all([
-    api('/meta'), api('/dashboard'), api('/institutions'), api('/students'),
+    api('/meta'), api(`/dashboard${q}`), api(`/institutions${q}`), api(`/students${q}`),
   ]);
-  renderDateBar(meta);
+  if (meta.environment === 'staging' && !document.querySelector('.staging-badge')) {
+    const b = document.createElement('div');
+    b.className = 'staging-badge';
+    b.textContent = 'STAGING';
+    document.body.appendChild(b);
+  }
+  renderDateBar(dash);
   renderKpis(dash);
   renderGender(dash);
   renderDept(dash);
@@ -278,7 +394,7 @@ function renderMaster(students, filter) {
       <td>${s.vernacular_language||''}</td>
       <td>${cv}</td><td></td>`;
     const sel = document.createElement('select');
-    ['Pending','Shortlisted','Not Shortlisted'].forEach(opt => {
+    ['Applied','Shortlisted','Interviewed','Offered','Accepted','Declined','Placed'].forEach(opt => {
       const o = document.createElement('option'); o.value = opt; o.textContent = opt;
       if (s.interview_outcome === opt) o.selected = true;
       sel.appendChild(o);
@@ -382,10 +498,12 @@ document.querySelectorAll('#tabs button').forEach(btn => {
 
 document.getElementById('searchBox').addEventListener('input', () => renderMaster(window._students || []));
 document.getElementById('exportMasterBtn').addEventListener('click', () => {
-  window.open(`/api/export/students.csv?token=${encodeURIComponent(AUTH.token)}`, '_blank');
+  const cohortParam = selectedCohortId ? `&cohortId=${encodeURIComponent(selectedCohortId)}` : '';
+  window.open(`/api/export/students.csv?token=${encodeURIComponent(AUTH.token)}${cohortParam}`, '_blank');
 });
 document.getElementById('exportInstBtn').addEventListener('click', () => {
-  window.open(`/api/export/institutions.csv?token=${encodeURIComponent(AUTH.token)}`, '_blank');
+  const cohortParam = selectedCohortId ? `&cohortId=${encodeURIComponent(selectedCohortId)}` : '';
+  window.open(`/api/export/institutions.csv?token=${encodeURIComponent(AUTH.token)}${cohortParam}`, '_blank');
 });
 
 // ---- Auth ----
@@ -455,6 +573,7 @@ async function enterApp() {
   roleTag.textContent = AUTH.role;
   roleTag.className = 'tag ' + AUTH.role;
   document.getElementById('adminTabBtn').style.display = AUTH.role === 'admin' ? 'inline-block' : 'none';
+  await loadCohorts();
   await loadAll();
 }
 

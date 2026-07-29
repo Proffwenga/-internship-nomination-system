@@ -57,8 +57,21 @@ router.post('/nominations', requireRole('facilitator'), upload.any(), async (req
 
     await client.query('BEGIN');
 
+    const cohortRes = await client.query(
+      'SELECT id FROM cohorts WHERE is_active = true ORDER BY id DESC LIMIT 1'
+    );
+    if (!cohortRes.rows.length) {
+      throw new Error('No active cohort is configured. Contact HR.');
+    }
+    const cohortId = cohortRes.rows[0].id;
+
+    // Scoped by cohort now, not just institution name — the same institution
+    // gets a fresh row each cohort instead of overwriting its last intake.
+    // Resubmitting within the SAME cohort (e.g. a correction before the
+    // deadline) still replaces the previous submission, same as before.
     const existing = await client.query(
-      'SELECT id FROM institutions WHERE lower(name) = lower($1)', [institutionName]
+      'SELECT id FROM institutions WHERE lower(name) = lower($1) AND cohort_id = $2',
+      [institutionName, cohortId]
     );
 
     let institutionId;
@@ -78,11 +91,11 @@ router.post('/nominations', requireRole('facilitator'), upload.any(), async (req
     } else {
       const ins = await client.query(
         `INSERT INTO institutions
-         (name, officer_name, officer_email, officer_phone,
+         (name, cohort_id, officer_name, officer_email, officer_phone,
           declaration_final_year, declaration_availability, declaration_unpaid, declaration_code_of_conduct,
           hod_name, hod_title, hod_phone, hod_email)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-        [institutionName, officerName, officerEmail, officerPhone,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+        [institutionName, cohortId, officerName, officerEmail, officerPhone,
          isYes(declarationFinalYear), isYes(declarationAvailability), isYes(declarationUnpaid),
          isYes(declarationCodeOfConduct), hodName || '', hodTitle || '', hodPhone || '', hodEmail || '']
       );
@@ -131,10 +144,25 @@ router.post('/nominations', requireRole('facilitator'), upload.any(), async (req
   }
 });
 
-// List institutions with summary counts. HR/admin only.
+// List institutions with summary counts, scoped to a cohort. HR/admin only.
+// Defaults to the active cohort; pass ?cohortId=N to view a past intake, or
+// ?cohortId=all to see everything regardless of cohort.
 router.get('/institutions', requireRole('hr', 'admin'), async (req, res) => {
+  const params = [];
+  let cohortFilter = '';
+  if (req.query.cohortId !== 'all') {
+    let cohortId = req.query.cohortId ? Number(req.query.cohortId) : null;
+    if (!cohortId) {
+      const active = await pool.query('SELECT id FROM cohorts WHERE is_active = true ORDER BY id DESC LIMIT 1');
+      cohortId = active.rows.length ? active.rows[0].id : null;
+    }
+    if (cohortId) {
+      cohortFilter = 'WHERE i.cohort_id = $1';
+      params.push(cohortId);
+    }
+  }
   const { rows } = await pool.query(`
-    SELECT i.id, i.name, i.officer_name, i.officer_email, i.officer_phone,
+    SELECT i.id, i.name, i.cohort_id, i.officer_name, i.officer_email, i.officer_phone,
            i.hod_name, i.hod_title, i.hod_phone, i.hod_email,
            i.interview_status, i.notes, i.submitted_at,
            COUNT(s.id)::int AS students_count,
@@ -142,11 +170,12 @@ router.get('/institutions', requireRole('hr', 'admin'), async (req, res) => {
            SUM(CASE WHEN s.cv_data IS NOT NULL THEN 1 ELSE 0 END)::int AS cv_count
     FROM institutions i
     LEFT JOIN students s ON s.institution_id = i.id
-    GROUP BY i.id, i.name, i.officer_name, i.officer_email, i.officer_phone,
+    ${cohortFilter}
+    GROUP BY i.id, i.name, i.cohort_id, i.officer_name, i.officer_email, i.officer_phone,
              i.hod_name, i.hod_title, i.hod_phone, i.hod_email,
              i.interview_status, i.notes, i.submitted_at
     ORDER BY i.name ASC
-  `);
+  `, params);
   rows.forEach(r => {
     r.vernacular_count = r.vernacular_count || 0;
     r.cv_count = r.cv_count || 0;
