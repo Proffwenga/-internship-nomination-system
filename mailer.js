@@ -66,4 +66,70 @@ function sendSetPasswordEmail(to, token, { isNewAccount = true } = {}) {
   });
 }
 
-module.exports = { sendMail, sendVerificationEmail, sendSetPasswordEmail };
+function fmtDateTime(iso) {
+  const d = new Date(iso);
+  return d.toLocaleString('en-GB', {
+    weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+}
+
+// Sent when a student's interview is scheduled (date/time/venue/panel set).
+function sendInterviewInviteEmail(student) {
+  if (!student.email) return Promise.resolve({ skipped: 'no email on file' });
+  return sendMail({
+    to: student.email,
+    subject: 'Interview invitation — Royal Media Services Internship',
+    html: `
+      <p>Dear ${student.full_name},</p>
+      <p>Your placement officer has nominated you for the Royal Media Services internship
+      programme, and you have been shortlisted for interview.</p>
+      <p><b>Date and time:</b> ${fmtDateTime(student.interview_datetime)}<br>
+      <b>Venue:</b> ${student.interview_venue || 'To be confirmed'}<br>
+      ${student.interview_panel ? `<b>Panel:</b> ${student.interview_panel}<br>` : ''}</p>
+      <p>Please arrive at least 15 minutes early with a valid ID. If you are unable to attend,
+      contact your placement officer as soon as possible.</p>
+      <p>Royal Media Services — HR &amp; Administration</p>
+    `,
+  });
+}
+
+// Sent when a student's status is set to "Offered".
+function sendOfferEmail(student) {
+  if (!student.email) return Promise.resolve({ skipped: 'no email on file' });
+  return sendMail({
+    to: student.email,
+    subject: 'Internship offer — Royal Media Services',
+    html: `
+      <p>Dear ${student.full_name},</p>
+      <p>Congratulations — following your interview, Royal Media Services is pleased to offer
+      you a place on our internship programme
+      ${student.department ? ` in ${student.department}` : ''}${student.area_of_interest ? ` (${student.area_of_interest})` : ''}.</p>
+      <p>A formal offer letter with full details will follow separately from HR. Please respond
+      to confirm your acceptance as soon as possible.</p>
+      <p>Royal Media Services — HR &amp; Administration</p>
+    `,
+  });
+}
+
+// Sent when a student's status is set to "Declined".
+function sendDeclinedEmail(student) {
+  if (!student.email) return Promise.resolve({ skipped: 'no email on file' });
+  return sendMail({
+    to: student.email,
+    subject: 'Internship application update — Royal Media Services',
+    html: `
+      <p>Dear ${student.full_name},</p>
+      <p>Thank you for your interest in the Royal Media Services internship programme, and
+      for attending the interview process. On this occasion, we will not be progressing
+      your application further.</p>
+      <p>We appreciate the time you invested and encourage you to apply again in a future
+      intake.</p>
+      <p>Royal Media Services — HR &amp; Administration</p>
+    `,
+  });
+}
+
+module.exports = {
+  sendMail, sendVerificationEmail, sendSetPasswordEmail,
+  sendInterviewInviteEmail, sendOfferEmail, sendDeclinedEmail,
+};

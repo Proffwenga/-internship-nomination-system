@@ -130,3 +130,14 @@ ALTER TABLE students DROP CONSTRAINT IF EXISTS students_interview_outcome_check;
 ALTER TABLE students ADD CONSTRAINT students_interview_outcome_check
   CHECK (interview_outcome IN
     ('Applied','Shortlisted','Interviewed','Offered','Accepted','Declined','Placed'));
+
+-- ============================================================================
+-- Phase 2: interview scheduling, offer letters, status emails
+-- ============================================================================
+-- Interview details per student (date/time, venue, panel members) and a
+-- timestamp for when an offer letter was last generated, so HR can see who's
+-- already been sent one.
+ALTER TABLE students ADD COLUMN IF NOT EXISTS interview_datetime TIMESTAMPTZ;
+ALTER TABLE students ADD COLUMN IF NOT EXISTS interview_venue TEXT;
+ALTER TABLE students ADD COLUMN IF NOT EXISTS interview_panel TEXT;
+ALTER TABLE students ADD COLUMN IF NOT EXISTS offer_sent_at TIMESTAMPTZ;

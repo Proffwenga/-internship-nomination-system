@@ -103,12 +103,28 @@
           <table id="masterTable">
             <thead><tr>
               <th>#</th><th>Institution</th><th>Full Name</th><th>Gender</th><th>Course</th><th>Department</th>
-              <th>Area of Interest</th><th>Vernacular</th><th>Vern. Language</th><th>CV</th><th>Interview Outcome</th>
+              <th>Area of Interest</th><th>Vernacular</th><th>Vern. Language</th><th>CV</th><th>Status</th>
+              <th>Interview</th><th>Offer Letter</th>
             </tr></thead>
             <tbody></tbody>
           </table>
         </div>
         <div class="empty" id="masterEmpty">No students nominated yet.</div>
+      </div>
+    </div>
+
+    <div id="scheduleModal" class="modal-overlay" style="display:none">
+      <div class="modal-box">
+        <h3>Schedule Interview</h3>
+        <div class="field"><label>Date &amp; Time</label><input type="datetime-local" id="schedDatetime"></div>
+        <div class="field"><label>Venue</label><input type="text" id="schedVenue" placeholder="e.g. HQ Boardroom"></div>
+        <div class="field"><label>Panel</label><input type="text" id="schedPanel" placeholder="e.g. Jane Doe, John Kamau"></div>
+        <p style="font-size:13.5px;color:var(--muted)">Saving with a date/time set emails the student their interview invite automatically.</p>
+        <div id="schedMsg" class="msg" style="display:none"></div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
+          <button class="ghost" id="schedCancelBtn">Cancel</button>
+          <button id="schedSaveBtn">Save</button>
+        </div>
       </div>
     </div>
 
@@ -388,11 +404,19 @@ function renderMaster(students, filter) {
   filtered.forEach((s, i) => {
     const tr = document.createElement('tr');
     const cv = s.has_cv ? `<a href="/api/students/${s.id}/cv?token=${encodeURIComponent(AUTH.token)}" target="_blank">Download</a>` : '<span style="color:var(--muted)">None</span>';
+    const interviewSummary = s.interview_datetime
+      ? `${fmtDate(s.interview_datetime)}${s.interview_venue ? ' — ' + s.interview_venue : ''}`
+      : '<span style="color:var(--muted)">Not scheduled</span>';
+    const offerLink = s.offer_sent_at
+      ? `<a href="/api/students/${s.id}/offer-letter?token=${encodeURIComponent(AUTH.token)}" target="_blank">Download</a> <span style="color:var(--muted);font-size:12.5px">(sent ${fmtDate(s.offer_sent_at)})</span>`
+      : `<a href="/api/students/${s.id}/offer-letter?token=${encodeURIComponent(AUTH.token)}" target="_blank">Generate</a>`;
     tr.innerHTML = `<td>${i+1}</td><td>${s.institution_name}</td><td>${s.full_name}</td><td>${s.gender||''}</td>
       <td>${s.course||''}</td><td>${s.department||''}</td><td>${s.area_of_interest||''}</td>
       <td><span class="badge ${String(s.vernacular)==='true'?'yes':'no'}">${s.vernacular?'Yes':'No'}</span></td>
       <td>${s.vernacular_language||''}</td>
-      <td>${cv}</td><td></td>`;
+      <td>${cv}</td><td></td>
+      <td>${interviewSummary}<br><button class="ghost small-btn" data-schedule-id="${s.id}">Schedule</button></td>
+      <td>${offerLink}</td>`;
     const sel = document.createElement('select');
     ['Applied','Shortlisted','Interviewed','Offered','Accepted','Declined','Placed'].forEach(opt => {
       const o = document.createElement('option'); o.value = opt; o.textContent = opt;
@@ -404,9 +428,52 @@ function renderMaster(students, filter) {
       body: JSON.stringify({ interviewOutcome: sel.value }),
     }));
     tr.children[10].appendChild(sel);
+    tr.querySelector('[data-schedule-id]').addEventListener('click', () => openScheduleModal(s));
     body.appendChild(tr);
   });
 }
+
+// ---- Interview scheduling modal ----
+let scheduleStudentId = null;
+
+function openScheduleModal(s) {
+  scheduleStudentId = s.id;
+  document.getElementById('schedDatetime').value = s.interview_datetime
+    ? new Date(s.interview_datetime).toISOString().slice(0, 16) : '';
+  document.getElementById('schedVenue').value = s.interview_venue || '';
+  document.getElementById('schedPanel').value = s.interview_panel || '';
+  document.getElementById('schedMsg').style.display = 'none';
+  document.getElementById('scheduleModal').style.display = 'flex';
+}
+
+function closeScheduleModal() {
+  document.getElementById('scheduleModal').style.display = 'none';
+  scheduleStudentId = null;
+}
+
+document.getElementById('schedCancelBtn').addEventListener('click', closeScheduleModal);
+
+document.getElementById('schedSaveBtn').addEventListener('click', async () => {
+  const msg = document.getElementById('schedMsg');
+  msg.style.display = 'none';
+  const dt = document.getElementById('schedDatetime').value;
+  try {
+    await api(`/students/${scheduleStudentId}/schedule-interview`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        interviewDatetime: dt ? new Date(dt).toISOString() : null,
+        interviewVenue: document.getElementById('schedVenue').value,
+        interviewPanel: document.getElementById('schedPanel').value,
+      }),
+    });
+    closeScheduleModal();
+    await loadAll();
+  } catch (e) {
+    msg.textContent = e.message;
+    msg.className = 'msg err';
+    msg.style.display = 'block';
+  }
+});
 
 // ---- Admin: account management ----
 

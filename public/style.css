@@ -116,3 +116,9 @@ a{color:var(--navy);}
 .marquee-track{display:flex;align-items:center;gap:26px;width:max-content;animation:rmsMarquee 55s linear infinite;}
 .marquee-track img{height:64px;width:auto;flex:none;}
 @keyframes rmsMarquee{to{transform:translateX(-50%);}}
+
+.staging-badge{position:fixed;bottom:14px;right:14px;z-index:99999;background:var(--red);color:#101a1c;font-family:'Space Grotesk',Arial,sans-serif;font-weight:700;font-size:13px;letter-spacing:.14em;padding:6px 14px;border-radius:8px;box-shadow:0 8px 20px -6px rgba(0,0,0,.6);pointer-events:none;}
+
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:9999;}
+.modal-box{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:24px;max-width:420px;width:90%;}
+.modal-box h3{margin:0 0 16px;color:var(--navy);}
